@@ -19,14 +19,48 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import urlparse
 
 from kb.models import TaskRecord
 from kb.paths import KBPaths
-from kb.utils.markdown import extractWikiLinks
+from kb.utils.markdown import extractMarkdownLinks, extractWikiLinks
 
 
 def _pageExists(paths: KBPaths, ref: str) -> bool:
     return (paths.repoRoot / "wiki" / f"{ref}.md").exists()
+
+
+def _isExternalMarkdownLink(target: str) -> bool:
+    parsed = urlparse(target)
+    return parsed.scheme in {"http", "https", "mailto"}
+
+
+def _validateMetaMarkdownLink(paths: KBPaths, sourcePath: Path, target: str) -> str | None:
+    if _isExternalMarkdownLink(target):
+        return None
+
+    linkPath = target
+    anchor = ""
+    if "#" in target:
+        linkPath, anchor = target.split("#", 1)
+    if not linkPath.endswith(".md"):
+        return None
+
+    resolvedPath = (sourcePath.parent / linkPath).resolve()
+    try:
+        resolvedPath.relative_to(paths.repoRoot.resolve())
+    except ValueError:
+        return f"Markdown link escapes repo root in {sourcePath.relative_to(paths.repoRoot).as_posix()}: {target}"
+
+    if not resolvedPath.exists():
+        return f"Missing markdown target in {sourcePath.relative_to(paths.repoRoot).as_posix()}: {target}"
+
+    if anchor.startswith("^"):
+        targetText = resolvedPath.read_text(encoding="utf-8")
+        anchorLine = anchor.strip()
+        if anchorLine not in targetText.splitlines():
+            return f"Missing anchor `{anchor}` in {resolvedPath.relative_to(paths.repoRoot).as_posix()} (from {sourcePath.relative_to(paths.repoRoot).as_posix()})"
+    return None
 
 
 def validateTaskChanges(paths: KBPaths, task: TaskRecord, changedFiles: list[str]) -> list[str]:
@@ -36,6 +70,9 @@ def validateTaskChanges(paths: KBPaths, task: TaskRecord, changedFiles: list[str
         sourcePage = paths.pageDir(task.domain, "source") / f"{task.sourceSlug}.md"
         if not sourcePage.exists():
             errors.append(f"Missing source page: {sourcePage.relative_to(paths.repoRoot).as_posix()}")
+        metaSourcePage = paths.metaSourcePage(task.domain, task.sourceSlug)
+        if not metaSourcePage.exists():
+            errors.append(f"Missing meta source page: {metaSourcePage.relative_to(paths.repoRoot).as_posix()}")
         domainHub = paths.domainHub(task.domain)
         if not domainHub.exists():
             errors.append(f"Domain hub is missing: {domainHub.relative_to(paths.repoRoot).as_posix()}")
@@ -81,4 +118,8 @@ def validateTaskChanges(paths: KBPaths, task: TaskRecord, changedFiles: list[str
         for link in extractWikiLinks(text):
             if not _pageExists(paths, link):
                 errors.append(f"Invalid wiki link in {path.relative_to(paths.repoRoot).as_posix()}: {link}")
+        for link in extractMarkdownLinks(text):
+            markdownError = _validateMetaMarkdownLink(paths, path, link)
+            if markdownError:
+                errors.append(markdownError)
     return sorted(set(errors))

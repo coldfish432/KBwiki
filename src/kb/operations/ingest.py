@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import posixpath
 import re
 from pathlib import Path
 
@@ -28,6 +29,7 @@ from kb.paths import KBPaths
 from kb.restructure import computeAndCacheClusterStats
 from kb.utils.slug import pageNameSlug, slugify
 from kb.utils.timestamps import utcNowIso
+from kb.wiki.metaStore import addParagraphAnchors, writeMetaDocument
 from kb.wiki import appendLogEvent, rebuildIndex, upsertPage
 
 
@@ -163,6 +165,18 @@ def _pageRef(domain: str, pageType: str, slug: str) -> str:
     return f"{domain}/{folder}/{slug}"
 
 
+def _metaRef(domain: str, sourceSlug: str) -> str:
+    return f"_meta/{domain}/sources/{sourceSlug}.md"
+
+
+def _relativeMdLink(fromPageRef: str, targetPath: str, anchor: str | None = None) -> str:
+    fromDir = posixpath.dirname(f"{fromPageRef}.md")
+    relative = posixpath.relpath(targetPath, start=fromDir)
+    if anchor:
+        return f"{relative}#{anchor}"
+    return relative
+
+
 def _bulletLinks(domain: str, pageType: str, names: list[str]) -> list[str]:
     slugFunc = slugify if pageType == "source" else pageNameSlug
     items = [f"- [[{_pageRef(domain, pageType, slugFunc(name))}]]" for name in names]
@@ -181,12 +195,26 @@ def _pageTitle(pageType: str, title: str) -> str:
     return f"{heading}：{title}"
 
 
-def _sourcePage(document: SourceDocument, extracted: ExtractedKnowledge, domain: str) -> PageRecord:
+def _sourcePage(
+    document: SourceDocument,
+    extracted: ExtractedKnowledge,
+    domain: str,
+    *,
+    metaSourcePath: str,
+    paragraphAnchors: list[str],
+) -> PageRecord:
     slug = slugify(document.sourcePath.stem)
     now = utcNowIso()
     entities = extracted.entities[:5]
     concepts = extracted.concepts[:5]
     topics = extracted.topics[:3]
+    sourceRef = _pageRef(domain, "source", slug)
+    metaPageLink = _relativeMdLink(sourceRef, metaSourcePath)
+    evidenceItems = []
+    for claim, anchor in zip(extracted.keyClaims, paragraphAnchors):
+        evidenceLink = _relativeMdLink(sourceRef, metaSourcePath, anchor)
+        evidenceItems.append(f"- [{claim}]({evidenceLink})")
+
     body = "\n".join(
         [
             f"# 来源：{document.title}",
@@ -211,6 +239,11 @@ def _sourcePage(document: SourceDocument, extracted: ExtractedKnowledge, domain:
             "",
             "## 来源说明",
             *[f"- {note}" for note in extracted.sourceNotes],
+            "",
+            "## 元文档",
+            f"- [查看转换元文档]({metaPageLink})",
+            "## 证据定位",
+            *(evidenceItems or ["- 暂无可定位段落。"]),
         ]
     )
     return PageRecord(
@@ -234,7 +267,16 @@ def _sourcePage(document: SourceDocument, extracted: ExtractedKnowledge, domain:
     )
 
 
-def _aggregatePage(pageType: str, title: str, extracted: ExtractedKnowledge, sourceSlug: str, domain: str) -> PageRecord:
+def _aggregatePage(
+    pageType: str,
+    title: str,
+    extracted: ExtractedKnowledge,
+    sourceSlug: str,
+    domain: str,
+    *,
+    metaSourcePath: str,
+    primaryAnchor: str | None,
+) -> PageRecord:
     slug = pageNameSlug(title)
     now = utcNowIso()
     heading = {
@@ -246,12 +288,14 @@ def _aggregatePage(pageType: str, title: str, extracted: ExtractedKnowledge, sou
         "source": "来源",
     }.get(pageType, pageType)
     sourceRef = _pageRef(domain, "source", sourceSlug)
+    pageRef = _pageRef(domain, pageType, slug)
+    metaEvidenceLink = _relativeMdLink(pageRef, metaSourcePath, primaryAnchor)
     body = "\n".join(
         [
             f"# {heading}：{title}",
             "",
             "## 摘要",
-            f"{title} 已收录到知识库，并与来源页面 `[[{sourceRef}]]` 建立关联。 [source: {sourceSlug}]",
+            f"{title} 已收录到知识库，并与来源页面 `[[{sourceRef}]]` 建立关联。 [source: {sourceSlug}] [证据]({metaEvidenceLink})",
             "",
             "## 说明",
             f"- 本页基于 `[[{sourceRef}]]` 新建或更新。",
@@ -278,11 +322,20 @@ def _aggregatePage(pageType: str, title: str, extracted: ExtractedKnowledge, sou
     )
 
 
-def _analysisPage(document: SourceDocument, extracted: ExtractedKnowledge, domain: str) -> PageRecord:
+def _analysisPage(
+    document: SourceDocument,
+    extracted: ExtractedKnowledge,
+    domain: str,
+    *,
+    metaSourcePath: str,
+    primaryAnchor: str | None,
+) -> PageRecord:
     sourceSlug = slugify(document.sourcePath.stem)
     slug = pageNameSlug(f"分析导入{document.title}")
     now = utcNowIso()
     sourceRef = _pageRef(domain, "source", sourceSlug)
+    pageRef = _pageRef(domain, "analysis", slug)
+    metaEvidenceLink = _relativeMdLink(pageRef, metaSourcePath, primaryAnchor)
     body = "\n".join(
         [
             f"# 分析：导入 {document.title}",
@@ -291,7 +344,7 @@ def _analysisPage(document: SourceDocument, extracted: ExtractedKnowledge, domai
             extracted.summary,
             "",
             "## 观察",
-            *[f"- {claim} [source: {sourceSlug}]" for claim in extracted.keyClaims],
+            *[f"- {claim} [source: {sourceSlug}] [证据]({metaEvidenceLink})" for claim in extracted.keyClaims],
             "",
             "## 相关页面",
             f"- [[{sourceRef}]]",
@@ -331,13 +384,68 @@ def ingestSource(
     selectedDomain = domain or matchedDomain
     sourceSlug = slugify(sourcePath.stem)
     result = IngestResult(sourceSlug=sourceSlug)
+    if dryRun:
+        _, paragraphAnchors = addParagraphAnchors(document.body)
+    else:
+        _, paragraphAnchors = writeMetaDocument(paths, document, selectedDomain, sourceSlug)
+    metaRef = _metaRef(selectedDomain, sourceSlug)
+    primaryAnchor = paragraphAnchors[0] if paragraphAnchors else None
 
-    pages = [_sourcePage(document, extracted, selectedDomain)]
-    pages.extend(_aggregatePage("topic", title, extracted, sourceSlug, selectedDomain) for title in extracted.topics[:3])
-    pages.extend(_aggregatePage("concept", title, extracted, sourceSlug, selectedDomain) for title in extracted.concepts[:5])
-    pages.extend(_aggregatePage("entity", title, extracted, sourceSlug, selectedDomain) for title in extracted.entities[:5])
+    pages = [
+        _sourcePage(
+            document,
+            extracted,
+            selectedDomain,
+            metaSourcePath=metaRef,
+            paragraphAnchors=paragraphAnchors,
+        )
+    ]
+    pages.extend(
+        _aggregatePage(
+            "topic",
+            title,
+            extracted,
+            sourceSlug,
+            selectedDomain,
+            metaSourcePath=metaRef,
+            primaryAnchor=primaryAnchor,
+        )
+        for title in extracted.topics[:3]
+    )
+    pages.extend(
+        _aggregatePage(
+            "concept",
+            title,
+            extracted,
+            sourceSlug,
+            selectedDomain,
+            metaSourcePath=metaRef,
+            primaryAnchor=primaryAnchor,
+        )
+        for title in extracted.concepts[:5]
+    )
+    pages.extend(
+        _aggregatePage(
+            "entity",
+            title,
+            extracted,
+            sourceSlug,
+            selectedDomain,
+            metaSourcePath=metaRef,
+            primaryAnchor=primaryAnchor,
+        )
+        for title in extracted.entities[:5]
+    )
     if persistAnalysisPage:
-        pages.append(_analysisPage(document, extracted, selectedDomain))
+        pages.append(
+            _analysisPage(
+                document,
+                extracted,
+                selectedDomain,
+                metaSourcePath=metaRef,
+                primaryAnchor=primaryAnchor,
+            )
+        )
 
     for page in pages:
         rel = _pageRef(page.domain, page.pageType, page.slug)

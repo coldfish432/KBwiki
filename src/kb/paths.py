@@ -30,6 +30,7 @@ class KBPaths:
         self.rawNotes = self.raw / "notes"
         self.rawAssets = self.raw / "assets"
         self.wiki = repoRoot / "wiki"
+        self.meta = self.wiki / "_meta"
         self.index = self.wiki / "index.md"
         self.rootHub = self.wiki / "知识库总览.md"
         self.log = self.wiki / "log.md"
@@ -65,6 +66,15 @@ class KBPaths:
     def domainRoot(self, domain: str) -> Path:
         return self.wiki / domain
 
+    def metaDomainRoot(self, domain: str) -> Path:
+        return self.meta / domain
+
+    def metaSources(self, domain: str) -> Path:
+        return self.metaDomainRoot(domain) / "sources"
+
+    def metaSourcePage(self, domain: str, sourceSlug: str) -> Path:
+        return self.metaSources(domain) / f"{sourceSlug}.md"
+
     def domainIndex(self, domain: str) -> Path:
         return self.domainRoot(domain) / "index.md"
 
@@ -93,6 +103,7 @@ class KBPaths:
             "entities",
             "comparisons",
             "analyses",
+            "_meta",
         }
         domains: set[str] = set()
         if self.wiki.exists():
@@ -137,6 +148,8 @@ class KBPaths:
             self.wiki / "entities",
             self.wiki / "comparisons",
             self.wiki / "analyses",
+            self.meta,
+            self.metaSources("general"),
             self.sources,
             self.topics,
             self.concepts,

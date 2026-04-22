@@ -109,3 +109,29 @@ $env:TMP='D:\temp'
 python -m pytest -q
 ```
 
+## 从 GitHub 克隆后可直接使用（无需改代码）
+
+1. 克隆仓库并拉取子模块：
+```bash
+git clone --recurse-submodules https://github.com/coldfish432/KBwiki.git
+cd KBwiki
+```
+
+如果已经克隆过但未带子模块：
+```bash
+git submodule update --init --recursive
+```
+
+2. 安装 Python 依赖（建议在虚拟环境中）：
+```bash
+pip install -e third_party/markitdown/packages/markitdown --no-deps
+pip install markdownify pdfplumber mammoth openpyxl xlrd pydub speechrecognition youtube-transcript-api pyyaml pydantic pytest
+```
+
+3. 初始化目录并启动：
+```bash
+python scripts/kbInit.py
+python scripts/kbBridge.py --runner local
+```
+
+4. 在 Obsidian 中打开 `wiki/` 目录，启用 `KB Bridge` 插件即可导入文件并触发流程。

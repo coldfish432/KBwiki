@@ -26,5 +26,12 @@ def test_mockRunnerCompletesIngestTask(repoRoot: Path) -> None:
 
     assert task.status == "completed"
     assert task.reportPath is not None
-    assert (repoRoot / "wiki" / "general" / "sources" / "newsource.md").exists()
+    sourcePage = repoRoot / "wiki" / "general" / "sources" / "newsource.md"
+    metaPage = repoRoot / "wiki" / "_meta" / "general" / "sources" / "newsource.md"
+    assert sourcePage.exists()
+    assert metaPage.exists()
+    sourceText = sourcePage.read_text(encoding="utf-8")
+    metaText = metaPage.read_text(encoding="utf-8")
+    assert "^p-0001" in metaText
+    assert "../../_meta/general/sources/newsource.md#^p-0001" in sourceText
     assert (repoRoot / "tasks" / "completed" / f"{task.taskId}.md").exists()

@@ -25,6 +25,7 @@ import yaml
 
 WIKI_LINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
 SOURCE_REF_RE = re.compile(r"\[source:\s*([^\]]+)\]")
+MARKDOWN_LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)]+)\)")
 
 
 def parseFrontmatter(text: str) -> tuple[dict[str, Any], str]:
@@ -52,3 +53,7 @@ def extractWikiLinks(text: str) -> list[str]:
 
 def extractSourceRefs(text: str) -> list[str]:
     return SOURCE_REF_RE.findall(text)
+
+
+def extractMarkdownLinks(text: str) -> list[str]:
+    return MARKDOWN_LINK_RE.findall(text)

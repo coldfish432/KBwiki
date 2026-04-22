@@ -11,18 +11,18 @@ venv/
 .env
 
 # Runtime artifacts
-outputs/
-tasks/
+/outputs/
+/tasks/
 
 # Raw/source corpora
-raw/
-raw_benchmark_100_pdfs/
+/raw/
+/raw_benchmark_100_pdfs/
 
 # Vault content (exclude wiki concrete knowledge content)
-wiki/
+/wiki/
 
 # Local app binaries
-tools/Obsidian/
+/tools/Obsidian/
 
 # OS / editor
 .DS_Store
